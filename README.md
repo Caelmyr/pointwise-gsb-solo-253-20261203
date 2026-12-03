@@ -27,8 +27,20 @@ To run without Docker, use Python 3.11, install `requirements.lock` in a virtual
 | Independent lift reproduction | Prediction of the separately measured sweep outside the fit and its residual |
 | Physical electrical boundary | Supported plateau-to-plateau width in µm with a separate topographic derivative |
 | Independent material return | Exact physical registration, changed or missing cells, and separately calibrated comparison |
+| Two-face buried line reconciliation | True depth from each outside surface, a shared coating electrical retreat and the common complex buried-line admittance |
+| Fixed-face buried line delivery check | Work-card conductance gate inside the permitted gap window from one non-flipping mounted face |
+| End-fixture external load witness | Per-package de-embedded remote match/open reflection change at the guarded near port |
 
 Auxiliary operations check transfer of the actual reference plane, low and high lifts, possible buried-load intervals, overlapping scan directions, material area, declared systematic offsets, native relief diagnostics, and reciprocal impedance. Each uses the same raw inputs or a separately recorded same-specimen return.
+
+## Re-openable buried-line work orders
+
+For a coated laminated sheet with buried lines observed from both faces, the workbench keeps a re-openable work order in the local library. The order binds content-addressed original scans by role, so any scan or end-fixture package can be replaced and its stage recomputed without losing the order:
+
+1. **Reconciliation** binds the two opposite-face visits. Both physical fiducials are checked in each visit's own landmark support, and the flipped visit is mapped through the y-axis rule `x -> width-1-x`. All certified lift readings jointly estimate one common coating electrical retreat, one true depth per face (the two depths add to the measured thickness) and one complex buried-line admittance per line. Single-face apparent depths are retained as witnesses and may drift when one face barely couples to the line; the joint model remains authoritative.
+2. **Fixed-fixture delivery** binds the two installed-face candidate scans. Because one shift mounts only one face and cannot flip, a line is signed only when a supported lift inside the permitted gap window shows background-corrected conductance at the work-card level. The order recommends one mounted face, signs the deliverable lines, and records the restricted line's original evidence, lift step and adoption basis when both lines cannot be guaranteed.
+3. **End-fixture witness** binds the guarded near-port packages. Each package de-embeds its remote-match and remote-open sweeps with its own one-port standards; a line's external connection is accepted only when the median de-embedded reflection difference reaches the work-card limit and the certified open matches. Missing state windows are reported as missing evidence, never as a pass.
+4. **Confirmation** signs a line only when both the fixed-face signal gate and the external load-change witness pass for the adopted face. Orders survive saving, reopening, capture swaps and library restarts; the usual evidence exchange, original standard checks and layered reports remain available for every analysis.
 
 ## Native data and limits
 

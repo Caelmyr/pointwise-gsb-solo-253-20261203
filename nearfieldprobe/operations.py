@@ -5,7 +5,7 @@ from types import MappingProxyType
 
 import numpy as np
 
-from . import approach, calibration, drift, edges, films, impedance, inspection, materials, morphology, repeats, reporting, robustness, source_audit, spectra, zones
+from . import approach, buried, calibration, delivery, drift, edges, endfixture, films, impedance, inspection, materials, morphology, repeats, reporting, robustness, source_audit, spectra, zones
 from .geometry import Box
 from .layers import Analysis, Layer, Reason
 from .native import InputError, object_value, points
@@ -247,6 +247,124 @@ def analyse_layered(capture, index, options, box, other):
     return layers,report|{"primary_metric":metric("Compatible independent buried-layer sites",int(compatible.sum()),"cells")}
 
 
+def _zone_class_raster(capture, zones, face, width):
+    values = np.zeros(capture.shape, dtype=float)
+    flags = np.full(capture.shape, int(Reason.OUTSIDE_REGION), dtype=np.uint16)
+    for index, zone in enumerate(zones, start=1):
+        target = zone if face == "A" else buried._flip_zone(zone, width)
+        left, top, right, bottom = target
+        values[top:bottom, left:right] = index
+        flags[top:bottom, left:right] = 0
+    return values, flags
+
+
+def analyse_buried_order(capture, index, options, box, other):
+    if other is None:
+        raise InputError("The buried-line order needs the two opposite-face visits.")
+    lines, summary = buried.reconcile(capture, other, options)
+    width = capture.grid.width
+    values_a, flags_a = _zone_class_raster(capture, options["zones_face_a"], "A", width)
+    values_b, flags_b = _zone_class_raster(other, options["zones_face_a"], "B", width)
+    depth_a = np.full(capture.shape, np.nan)
+    depth_b = np.full(other.shape, np.nan)
+    retreat = np.full(capture.shape, np.nan)
+    apparent = np.full(capture.shape, np.nan)
+    for line in lines:
+        left, top, right, bottom = line.zone_face_a
+        depth_a[top:bottom, left:right] = line.depth_a_um
+        apparent[top:bottom, left:right] = line.apparent_a_um
+        retreat[top:bottom, left:right] = line.retreat_um
+        left, top, right, bottom = line.zone_face_b
+        depth_b[top:bottom, left:right] = line.depth_b_um
+    supported_a = np.zeros(capture.shape, bool)
+    supported_b = np.zeros(other.shape, bool)
+    for zone in options["zones_face_a"]:
+        left, top, right, bottom = zone
+        supported_a[top:bottom, left:right] = True
+        flipped = buried._flip_zone(zone, width)
+        supported_b[flipped[1]:flipped[3], flipped[0]:flipped[2]] = True
+    layers = (
+        raster("buried-lines-face-a", "Buried line windows on face A", "class", values_a, supported_a, "zones", (0, 3)),
+        raster("buried-lines-face-b", "Same lines recovered after the y-axis flip", "class", values_b, supported_b, "zones", (0, 3)),
+        raster("buried-true-depth-a", "True line depth from the face-A outside surface", "µm", depth_a, supported_a),
+        raster("buried-true-depth-b", "True line depth from the face-B outside surface", "µm", depth_b, supported_b),
+        raster("buried-coating-retreat", "Common coated-surface electrical retreat", "µm", retreat, supported_a),
+        raster("buried-apparent-witness", "Single-face apparent depth witness (face A)", "µm", apparent, supported_a))
+    strongest = max((abs(line.buried_si) for line in lines), default=0.0)
+    summary["primary_metric"] = metric("Jointly reconciled buried lines", len(lines), "lines")
+    summary["strongest_buried_admittance_uS"] = float(strongest)
+    return layers, summary
+
+
+def analyse_delivery(capture, index, options, box, other):
+    if other is None:
+        raise InputError("The fixed-fixture delivery check needs both installed-face candidate scans.")
+    settings = delivery.delivery_settings(options)
+    lines, reconciliation = buried.reconcile(capture, other, settings)
+    face_a = delivery.evaluate_face(capture, "A", lines, settings)
+    face_b = delivery.evaluate_face(other, "B", lines, settings)
+    adopted = settings.get("adopted_mounted_face")
+    report = delivery.delivery_report(face_a, face_b, adopted)
+    width = capture.grid.width
+    signal_a = np.full(capture.shape, np.nan)
+    signal_b = np.full(other.shape, np.nan)
+    sign_a = np.zeros(capture.shape, dtype=float)
+    sign_b = np.zeros(other.shape, dtype=float)
+    keep_a = np.zeros(capture.shape, bool)
+    keep_b = np.zeros(other.shape, bool)
+    for line_index, rows in enumerate(face_a.line_signals):
+        zone = lines[line_index].zone_face_a
+        best = max((row for row in rows if row.measured_contrast_us is not None),
+                   key=lambda row: row.measured_contrast_us, default=None)
+        signal_a[zone[1]:zone[3], zone[0]:zone[2]] = best.measured_contrast_us if best else np.nan
+        sign_a[zone[1]:zone[3], zone[0]:zone[2]] = 1.0 if line_index in face_a.signed_lines else 0.0
+        keep_a[zone[1]:zone[3], zone[0]:zone[2]] = best is not None
+    for line_index, rows in enumerate(face_b.line_signals):
+        zone = lines[line_index].zone_face_b
+        best = max((row for row in rows if row.measured_contrast_us is not None),
+                   key=lambda row: row.measured_contrast_us, default=None)
+        signal_b[zone[1]:zone[3], zone[0]:zone[2]] = best.measured_contrast_us if best else np.nan
+        sign_b[zone[1]:zone[3], zone[0]:zone[2]] = 1.0 if line_index in face_b.signed_lines else 0.0
+        keep_b[zone[1]:zone[3], zone[0]:zone[2]] = best is not None
+    layers = (
+        raster("delivery-contrast-face-a", "Best in-window buried conductance contrast, face A", "µS",
+               signal_a, keep_a, "diverging"),
+        raster("delivery-contrast-face-b", "Best in-window buried conductance contrast, face B", "µS",
+               signal_b, keep_b, "diverging"),
+        raster("delivery-signed-face-a", "Lines meeting the work-card signal gate on face A", "class",
+               sign_a, keep_a, "zones", (0, 1)),
+        raster("delivery-signed-face-b", "Lines meeting the work-card signal gate on face B", "class",
+               sign_b, keep_b, "zones", (0, 1)))
+    report["reconciliation"] = reconciliation
+    report["primary_metric"] = metric("Lines signed from the adopted fixed face",
+                                      len(report["adopted_signed_line_indices"]), "lines")
+    return layers, report
+
+
+def analyse_end_fixture(capture, index, options, box, other):
+    verdict = endfixture.evaluate_package(capture, options)
+    rows, cols = endfixture._window(options)
+    mask = np.zeros(capture.shape, bool)
+    mask[rows, cols] = True
+    model = calibration.fit(capture, index, options)
+    open_sweep = capture.sweep("remote-open")
+    corrected, usable = model.correct(capture.array("raw")[index, open_sweep])
+    valid_window = usable & mask & np.isfinite(corrected)
+    difference = np.where(valid_window, np.abs(corrected), np.nan)
+    layers = (
+        raster("endfixture-window", "Near-port witness window", "class",
+               np.where(mask, 1.0, 0.0), mask, "zones", (0, 1)),
+        raster("endfixture-reflection-magnitude", "Local de-embedded open-state reflection magnitude",
+               "reflection ratio", difference, valid_window),
+        raster("endfixture-pass", "External load change visible after de-embedding", "class",
+               np.full(capture.shape, 1.0 if verdict.passes else 0.0), mask, "zones", (0, 1)))
+    report = verdict.public()
+    report["frequency_ghz"] = capture.frequencies[index]
+    report["primary_metric"] = metric("Median open-minus-match de-embedded reflection difference",
+                                      verdict.difference_abs, "Γ")
+    return layers, report
+
+
 def analyse_travel(capture, index, options, box, other):
     result = morphology.row_travel(capture,capture.frequencies[index],box,options)
     allowed = result.present
@@ -466,6 +584,9 @@ BASE = {
     "edge":Operation("Physical electrical boundary","Material",analyse_edge,"Measure supported 10–90% edge profiles separately from topography."),
     "return":Operation("Independent material return","Verify",analyse_return,"Compare each visit on a physically witnessed exact grid.",True),
     "layered":Operation("Buried loading profile","Material",analyse_layered,"Estimate separate surface and buried responses with true height probes."),
+    "buried-order":Operation("Two-face buried line reconciliation","Material",analyse_buried_order,"Reconcile opposite-face visits into true depths, a shared coating retreat and common line admittance.",True),
+    "delivery":Operation("Fixed-face buried line delivery check","Material",analyse_delivery,"Sign only lines whose actual in-gap conductance reaches the work-card level from one fixed mount.",True),
+    "end-fixture":Operation("End-fixture external load witness","Material",analyse_end_fixture,"De-embed the remote match and open at the near port and verify the reflection change."),
     "travel":Operation("Forward and reverse sweep consistency","Verify",analyse_travel,"Use actual row clock and independent height to locate a directional deviation."),
     "regions":Operation("Connected conductance regions","Material",analyse_material_islands,"Measure conductive regions relative to the independently marked uniform patch."),
     "height-return":Operation("Independent height return","Verify",analyse_height_return,"Measure height on physically common original samples.",True),

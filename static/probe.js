@@ -1,7 +1,7 @@
 "use strict";
 
 const get = (id) => document.getElementById(id);
-const state = {library: null, capture: null, current: null, point: null, view: "original", exchange: null};
+const state = {library: null, capture: null, current: null, point: null, view: "original", exchange: null, order: null};
 const sourcePath = (id) => "/api/captures/" + encodeURIComponent(id);
 const runPath = (id) => "/api/results/" + encodeURIComponent(id);
 const scientific = (number) => {
@@ -76,7 +76,54 @@ function renderLibrary() {
   get("saved").replaceChildren(...catalog.saved.map((item) =>
     tile(item.label || item.operation, item.id === resultId, () => chooseSaved(item.id))));
   get("saved-count").textContent = catalog.saved.length;
+  renderOrders(catalog);
   renderOperation();
+}
+
+function renderOrders(catalog) {
+  const orders = catalog.work_orders || [];
+  get("order-count").textContent = orders.length;
+  get("orders").replaceChildren(...orders.map((item) => {
+    const entry = document.createElement("button");
+    entry.className = "tile";
+    entry.textContent = item.label;
+    entry.addEventListener("click", () => openOrder(item.id));
+    return entry;
+  }));
+}
+
+function orderCaptureChoices() {
+  const blank = ["", "(not bound)"];
+  const choices = [blank].concat((state.library.captures || []).map((item) => [item.id, item.title]));
+  for (const id of ["order-face-a", "order-face-b", "order-installed-a", "order-installed-b", "edge-package"]) {
+    listOptions(id, choices, get(id).value);
+  }
+}
+
+async function openOrder(identity) {
+  state.order = await api(runOrder(identity));
+  get("order-dialog").showModal();
+  orderCaptureChoices();
+  const doc = state.order;
+  get("order-label").value = doc.label;
+  get("order-face-a").value = doc.bindings.face_a || "";
+  get("order-face-b").value = doc.bindings.face_b || "";
+  get("order-installed-a").value = doc.bindings.installed_a || "";
+  get("order-installed-b").value = doc.bindings.installed_b || "";
+  get("order-detail").hidden = false;
+  get("order-title").textContent = doc.label;
+  get("order-document").textContent = JSON.stringify(doc.stages, null, 2);
+  get("order-status").textContent = "Reopened order " + identity;
+}
+const runOrder = (identity) => "/api/orders/" + encodeURIComponent(identity);
+
+async function orderStage(path, body = {}) {
+  if (!state.order || !state.order.id) throw new Error("Create or open a work order first.");
+  const data = await send(runOrder(state.order.id) + path, body);
+  state.order = data.document;
+  get("order-document").textContent = JSON.stringify(state.order.stages, null, 2);
+  get("order-status").textContent = path.slice(1) + " recomputed from the bound originals.";
+  await refresh();
 }
 
 async function refresh() {
@@ -336,5 +383,48 @@ action("restore-exchange", async () => {
   await refresh();
   await chooseSaved(result.result.id);
   get("exchange").close();
+});
+
+const DEFAULT_ORDER_SETTINGS = {
+  frequency_ghz: 5.0, physical_thickness_um: 1.12, fiducial_tolerance: 0.05,
+  fiducials_face_a: [{xy: [6, 4], nominal_mark_level: 0.83}, {xy: [58, 8], nominal_mark_level: 0.58}],
+  zones_face_a: [[19, 16, 24, 22], [41, 24, 47, 29]], screening_length_um: 0.60,
+  retreat_bounds_um: [0.04, 0.35], depth_bounds_um: [0.08, 1.04], maximum_fit_rms_uS: 2.0,
+  valid_gap_um: [0.10, 1.90], minimum_contrast_uS: 12.0, port_native_window: [13, 15, 19, 21],
+  minimum_reflection_difference: 0.10, minimum_window_cells: 6, certified_open_tolerance: 0.05
+};
+action("order-create", async () => {
+  state.order = null;
+  get("order-detail").hidden = true;
+  get("order-status").textContent = "";
+  get("order-settings").value = JSON.stringify(DEFAULT_ORDER_SETTINGS, null, 2);
+  orderCaptureChoices();
+  get("order-dialog").showModal();
+});
+action("order-save", async () => {
+  const settings = JSON.parse(get("order-settings").value || "{}");
+  const data = await send("/api/orders", {
+    label: get("order-label").value, specimen: "laminate-mount-bench", settings,
+    face_a_capture_id: get("order-face-a").value || null,
+    face_b_capture_id: get("order-face-b").value || null,
+    installed_a_capture_id: get("order-installed-a").value || null,
+    installed_b_capture_id: get("order-installed-b").value || null});
+  state.order = data.document;
+  state.order.id = data.order_id;
+  get("order-detail").hidden = false;
+  get("order-title").textContent = state.order.label;
+  get("order-status").textContent = data.created ? "Order created and stored." : "Existing order reopened.";
+  await refresh();
+});
+action("stage-reconcile", () => orderStage("/reconcile"));
+action("stage-delivery", () => orderStage("/delivery", {adopted_mounted_face: null}));
+action("stage-endfixture", () => orderStage("/end-fixture"));
+action("stage-confirm", () => orderStage("/confirm"));
+action("edge-bind", async () => {
+  const captureId = get("edge-package").value;
+  if (!captureId) throw new Error("Choose an end-fixture package to bind.");
+  await orderStage("/bindings", {stage: "end_fixture", binding: "edge_packages",
+                                 face: get("edge-face").value, capture_id: captureId});
+  await orderStage("/end-fixture");
 });
 refresh().catch((error) => status(error.message, true));

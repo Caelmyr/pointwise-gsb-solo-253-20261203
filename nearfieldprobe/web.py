@@ -9,7 +9,7 @@ import re
 from flask import Flask,Response,jsonify,request,send_file,send_from_directory
 from werkzeug.exceptions import BadRequest,RequestEntityTooLarge
 
-from . import display, exchange, inspection, operations, reporting, source_audit, teaching
+from . import display, exchange, inspection, operations, reporting, source_audit, teaching, workorders
 from .native import (CHANNELS, InputError, MAX_ZIP, compact_json, float_value,
                      int_value, key_value, npy_bytes, object_value, parse_capture, points)
 from .storage import Library, LibraryError, MissingRecord
@@ -144,7 +144,7 @@ def create_app(folder=None):
     @app.get("/api/library")
     def listing():
         return jsonify(library.catalog() | {"samples":teaching.samples(),"operations":operations.public_operations(),
-                                            "checks":inspection.gates()})
+                                            "checks":inspection.gates(),"work_orders":library.list_orders()})
 
     @app.post("/api/samples")
     def sample():
@@ -306,6 +306,44 @@ def create_app(folder=None):
         bundle = exchange.inspect_evidence(_upload(exchange.MAX_EXCHANGE))
         meta,exists = library.restore(bundle)
         return jsonify(result=meta,already_present=exists,replay=bundle.replay,library=library.catalog())
+
+    ORDER = re.compile(r"^ord-[a-f0-9]{28}$")
+
+    def _order(identity):
+        if not isinstance(identity,str) or not ORDER.fullmatch(identity):
+            raise InputError("Choose a valid buried-line work order.")
+        return identity
+
+    @app.post("/api/orders")
+    def order_create():
+        identity,created,document = workorders.create(library,_data())
+        return jsonify(order_id=identity,created=created,document=document),201 if created else 200
+
+    @app.get("/api/orders/<identity>")
+    def order_get(identity):
+        return jsonify(library.get_order(_order(identity)))
+
+    @app.post("/api/orders/<identity>/bindings")
+    def order_binding(identity):
+        document = workorders.update_binding(library,_order(identity),_data())
+        return jsonify(document=document)
+
+    @app.post("/api/orders/<identity>/reconcile")
+    def order_reconcile(identity):
+        return jsonify(document=workorders.run_reconciliation(library,_order(identity)))
+
+    @app.post("/api/orders/<identity>/delivery")
+    def order_delivery(identity):
+        adopted = _data().get("adopted_mounted_face")
+        return jsonify(document=workorders.run_delivery(library,_order(identity),adopted))
+
+    @app.post("/api/orders/<identity>/end-fixture")
+    def order_end_fixture(identity):
+        return jsonify(document=workorders.run_end_fixture(library,_order(identity)))
+
+    @app.post("/api/orders/<identity>/confirm")
+    def order_confirm(identity):
+        return jsonify(document=workorders.confirm(library,_order(identity)))
 
     return app
 

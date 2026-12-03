@@ -97,3 +97,9 @@ dialog::backdrop { background: #0a0d10c8; }
 .legend { min-width: min(210px,100%); display: flex; align-items: center; justify-content: end; gap: 7px;
           margin-top: 8px; font: 11px ui-monospace,monospace; color: var(--muted); }
 #legend-gradient { display: block; width: min(165px,40%); height: 7px; border-radius: 6px; border: 1px solid var(--edge); }
+#orders { display: grid; gap: 6px; margin-top: 8px; }
+#order-dialog { width: min(720px,94vw); }
+.order-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin: 8px 0; }
+.order-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+#order-document { max-height: 320px; background: #171d23; border-radius: 7px; padding: 10px; }
+#order-status.error { color: #f7a08f; }

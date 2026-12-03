@@ -39,6 +39,11 @@
       <h2>Saved findings <span id="saved-count" class="count"></span></h2>
       <div id="saved"></div>
     </section>
+    <section class="section">
+      <h2>Buried-line work orders <span id="order-count" class="count"></span></h2>
+      <button id="order-create">New two-face order</button>
+      <div id="orders"></div>
+    </section>
   </aside>
   <section class="instrument" aria-label="Probe measurement image">
     <div class="heading">
@@ -130,6 +135,37 @@
     </section>
   </aside>
 </main>
+<dialog id="order-dialog">
+  <form method="dialog" class="dialog-heading"><h2>Buried-line work order</h2><button>Close</button></form>
+  <p class="hint">Bind original scans. Any binding can be replaced later and its stage recomputed.</p>
+  <label for="order-label">Order name</label>
+  <input id="order-label" required maxlength="95" placeholder="laminated teaching sheet">
+  <div class="order-grid">
+    <label>Face A visit <select id="order-face-a"></select></label>
+    <label>Face B flipped visit <select id="order-face-b"></select></label>
+    <label>Installed face A scan <select id="order-installed-a"></select></label>
+    <label>Installed face B scan <select id="order-installed-b"></select></label>
+  </div>
+  <details class="options" open><summary>Work-card settings (JSON)</summary>
+    <textarea id="order-settings" rows="6" spellcheck="false"></textarea></details>
+  <button id="order-save" class="accent">Create order</button>
+  <p id="order-status" class="hint" role="status"></p>
+  <div id="order-detail" hidden>
+    <h3 id="order-title"></h3>
+    <div class="order-actions">
+      <button id="stage-reconcile">Reconcile two faces</button>
+      <button id="stage-delivery">Fixed-face delivery</button>
+      <button id="stage-endfixture">End-fixture witness</button>
+      <button id="stage-confirm" class="accent">Confirm order</button>
+    </div>
+    <div class="order-grid">
+      <label>End-fixture face <select id="edge-face"><option>A</option><option>B</option></select></label>
+      <label>Edge package <select id="edge-package"></select></label>
+      <button id="edge-bind">Bind package</button>
+    </div>
+    <pre id="order-document"></pre>
+  </div>
+</dialog>
 <dialog id="exchange">
   <form method="dialog" class="dialog-heading"><h2>Evidence exchange</h2><button>Close</button></form>
   <p class="hint">Replay the original scans before restoring a finding.</p>

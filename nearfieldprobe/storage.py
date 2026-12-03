@@ -78,6 +78,14 @@ CREATE TABLE IF NOT EXISTS run (
 );
 CREATE INDEX IF NOT EXISTS run_capture_refs ON run(capture_a, capture_b);
 CREATE INDEX IF NOT EXISTS run_recent ON run(stage, touched_at DESC);
+CREATE TABLE IF NOT EXISTS work_order (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    touched_at TEXT NOT NULL,
+    label TEXT NOT NULL,
+    document BLOB NOT NULL,
+    sha256 TEXT NOT NULL
+);
 """
 
 
@@ -293,3 +301,43 @@ class Library:
                 self._mark_saved(db,identity,label,notes,"verified archive")
                 row = self._fetch_run(db,identity)
             return self._run_meta(row),reused
+
+    @staticmethod
+    def order_id(document):
+        return "ord-" + digest(compact_json({"specimen": document.get("specimen"),
+                                              "label": document.get("label")}))[:28]
+
+    def list_orders(self):
+        with self.connect() as db:
+            rows = db.execute("SELECT id,label,created_at,touched_at,sha256 FROM work_order "
+                              "ORDER BY touched_at DESC,id").fetchall()
+        return [dict(row) for row in rows]
+
+    def get_order(self, identity):
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM work_order WHERE id=?",(identity,)).fetchone()
+        if row is None:
+            raise MissingRecord("This buried-line work order is unavailable.")
+        document = read_json(row["document"])
+        if digest(row["document"]) != row["sha256"] or digest(compact_json(document)) != row["sha256"]:
+            raise LibraryError("The saved work order no longer matches its digest.")
+        document["id"] = identity
+        return document
+
+    def put_order(self, document):
+        label = string_value(document.get("label"),"Work order name",95)
+        payload = compact_json(document)
+        identity = self.order_id(document)
+        stamp = current_time()
+        with self.connect(writing=True) as db:
+            old = db.execute("SELECT created_at FROM work_order WHERE id=?",(identity,)).fetchone()
+            created = old["created_at"] if old else stamp
+            if old:
+                db.execute("UPDATE work_order SET touched_at=?,document=?,sha256=? WHERE id=?",
+                           (stamp,payload,digest(payload),identity))
+            else:
+                if db.execute("SELECT count(*) FROM work_order").fetchone()[0] >= MAX_SAVED:
+                    raise InputError("The library reached the local work-order limit.")
+                db.execute("INSERT INTO work_order (id,created_at,touched_at,label,document,sha256) "
+                           "VALUES (?,?,?,?,?,?)",(identity,created,stamp,label,payload,digest(payload)))
+        return identity, old is not None
